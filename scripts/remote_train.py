@@ -69,15 +69,20 @@ def build_remote_command(remote_dir, args, passthrough_args):
 
 
 def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_dir,
-                        remote_checkpoint_dir):
-    """SSH into remote, run training, read JSON metrics stream, plot locally."""
-    from geom_transformer.train import LivePlotter
+                        remote_checkpoint_dir, stream_metrics=False):
+    """SSH into remote, run training, read JSON metrics stream, plot locally.
 
+    When *stream_metrics* is True, raw JSON events are re-emitted to stdout
+    (for consumption by the GUI's ProcessManager) and human-readable logs go
+    to stderr.  LivePlotter is skipped.
+    """
     ssh_cmd = ["ssh", "-tt", host, train_cmd]
 
-    print(f"Starting remote training on {host} ...")
-    print(f"  Command: {train_cmd}")
-    print()
+    out = sys.stderr if stream_metrics else sys.stdout
+
+    print(f"Starting remote training on {host} ...", file=out)
+    print(f"  Command: {train_cmd}", file=out)
+    print(file=out)
 
     proc = subprocess.Popen(
         ssh_cmd,
@@ -86,12 +91,14 @@ def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_di
         bufsize=1,
     )
 
-    # Set up live plotter
+    # Set up live plotter (skip when streaming metrics for the GUI)
     plotter = None
-    try:
-        plotter = LivePlotter(has_db=has_db)
-    except Exception as e:
-        print(f"Could not start live plot ({e}), will print metrics only.")
+    if not stream_metrics:
+        from geom_transformer.train import LivePlotter
+        try:
+            plotter = LivePlotter(has_db=has_db)
+        except Exception as e:
+            print(f"Could not start live plot ({e}), will print metrics only.")
 
     # Handle Ctrl-C: send SIGINT to the remote process, then sync checkpoint
     interrupted = False
@@ -102,7 +109,7 @@ def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_di
             proc.kill()
             raise KeyboardInterrupt
         interrupted = True
-        print("\n\nInterrupting remote training (sending signal)...")
+        print("\n\nInterrupting remote training (sending signal)...", file=out)
         proc.send_signal(signal.SIGINT)
 
     signal.signal(signal.SIGINT, _handle_interrupt)
@@ -117,8 +124,13 @@ def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_di
                 event = json.loads(line)
             except json.JSONDecodeError:
                 # Not a JSON line -- print it as-is (stray output)
-                print(line)
+                print(line, file=out)
                 continue
+
+            # In stream-metrics mode, re-emit raw JSON for the GUI
+            if stream_metrics:
+                sys.stdout.write(json.dumps(event) + "\n")
+                sys.stdout.flush()
 
             etype = event.get("type")
 
@@ -128,7 +140,7 @@ def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_di
                 msg = f"  step {step:>5d} | loss {l_task:.4f}"
                 if "l_db" in event:
                     msg += f" | db {event['l_db']:.4f}"
-                print(msg)
+                print(msg, file=out)
 
                 if plotter is not None:
                     try:
@@ -141,7 +153,7 @@ def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_di
                 val_ppl = event["val_ppl"]
                 val_comm = event["val_commutator"]
                 print(f"  [Eval step {step}] val_ppl={val_ppl:.2f}, "
-                      f"val_commutator={val_comm:.6f}")
+                      f"val_commutator={val_comm:.6f}", file=out)
 
                 if plotter is not None:
                     try:
@@ -150,7 +162,8 @@ def run_remote_training(host, remote_dir, train_cmd, has_db, local_checkpoint_di
                         pass
 
             elif etype == "done":
-                print(f"\n  Remote training finished at step {event['step']}.")
+                print(f"\n  Remote training finished at step {event['step']}.",
+                      file=out)
 
     except KeyboardInterrupt:
         pass
@@ -177,6 +190,8 @@ def main():
                         help="Checkpoint directory name on remote")
     parser.add_argument("--no-sync", action="store_true",
                         help="Skip initial rsync (code already on remote)")
+    parser.add_argument("--stream-metrics", action="store_true",
+                        help="Re-emit JSON metric events to stdout (for GUI)")
 
     # We parse known args and pass the rest through to run_training.py
     args, passthrough = parser.parse_known_args()
@@ -207,6 +222,7 @@ def main():
     run_remote_training(
         args.host, args.remote_dir, train_cmd, has_db,
         args.checkpoint_dir, args.remote_checkpoint_dir,
+        stream_metrics=args.stream_metrics,
     )
 
 

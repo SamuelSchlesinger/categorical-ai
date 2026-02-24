@@ -1,11 +1,21 @@
-.venv/
-.data_cache/
-checkpoints/
-training_history.json
+# Python
 __pycache__/
+*.py[cod]
 *.egg-info/
 *.pyc
 .pytest_cache/
-.DS_Store
+
+# Virtual environments
+.venv/
+
+# Data, checkpoints, training artifacts
+.data_cache/
+checkpoints/
+training_history.json
+
+# Course materials (not redistributable)
 book/
 lectures/
+
+# OS
+.DS_Store

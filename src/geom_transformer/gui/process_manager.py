@@ -33,12 +33,13 @@ class ProcessManager(QObject):
         return (self._process is not None
                 and self._process.state() != QProcess.ProcessState.NotRunning)
 
-    def launch(self, args: list[str], run_label: str):
+    def launch(self, args: list[str], run_label: str, remote_host: str | None = None):
         """Start the training subprocess.
 
         Args:
-            args: CLI arguments passed *after* ``scripts/run_training.py``.
+            args: CLI arguments passed *after* the training script.
             run_label: Human-readable label for this run.
+            remote_host: If set, run via ``remote_train.py`` on this SSH host.
         """
         if self.is_running():
             return
@@ -56,9 +57,14 @@ class ProcessManager(QObject):
             os.path.dirname(os.path.abspath(__file__)),
             os.pardir, os.pardir, os.pardir, "scripts",
         )
-        script = os.path.normpath(os.path.join(scripts_dir, "run_training.py"))
 
-        full_args = [script, "--stream-metrics"] + args
+        if remote_host:
+            script = os.path.normpath(os.path.join(scripts_dir, "remote_train.py"))
+            full_args = [script, remote_host, "--stream-metrics"] + args
+        else:
+            script = os.path.normpath(os.path.join(scripts_dir, "run_training.py"))
+            full_args = [script, "--stream-metrics"] + args
+
         self._process.start(sys.executable, full_args)
 
         self.started.emit(run_label)

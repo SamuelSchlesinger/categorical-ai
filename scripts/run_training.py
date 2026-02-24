@@ -22,9 +22,6 @@ size presets (--size):
   Without --size, dimensions default to the "small" preset values.
 
 examples:
-  # Fast iteration: tiny model on PTB
-  %(prog)s --size tiny --dataset ptb --max-steps 500
-
   # Quick local test with the small (default) model
   %(prog)s --variant gt_full --max-steps 500 --live-plot
 
@@ -138,10 +135,8 @@ examples:
              "(default: 0.05)")
     train_group.add_argument(
         "--dataset", type=str, default="wikitext-103",
-        choices=["wikitext-103", "ptb"],
-        help="Training corpus. 'wikitext-103' (~100M tokens of Wikipedia) "
-             "is recommended. 'ptb' (Penn Treebank, ~1M tokens) is smaller "
-             "and trains faster but produces weaker models. "
+        choices=["wikitext-103"],
+        help="Training corpus. 'wikitext-103' (~100M tokens of Wikipedia). "
              "(default: wikitext-103)")
     train_group.add_argument(
         "--weight-decay", type=float, default=0.01,

@@ -156,9 +156,9 @@ The geometric transport layer is the most distinctive component of
 GT-Full. It performs K rounds of message passing over a positional
 adjacency graph:
 
-1. **Graph structure**: Edges connect each position i to its neighbors
-   i-1 and i+1 (bidirectional). This is a 1-dimensional simplicial
-   complex -- a chain of edges.
+1. **Graph structure**: Edges connect each position i to its predecessor
+   i-1 only (causal -- no future positions). This preserves the
+   autoregressive property while forming a 1-dimensional chain.
 
 2. **Messages**: For each edge (src, dst), concatenate the source and
    destination features and pass through an MLP to produce a message

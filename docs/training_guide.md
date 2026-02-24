@@ -43,14 +43,6 @@ Recommended `--max-steps` per size:
 - **medium**: 10000 (default comparison experiments)
 - **large**: 20000 (best quality, longest wait)
 
-For the fastest possible iteration loop, combine `--size tiny` with
-`--dataset ptb` (Penn Treebank, ~1M tokens vs WikiText's ~100M):
-
-```bash
-# Under a minute on most GPUs
-.venv/bin/python scripts/run_training.py --size tiny --dataset ptb --max-steps 500
-```
-
 Example:
 
 ```bash

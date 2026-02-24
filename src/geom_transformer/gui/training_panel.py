@@ -109,7 +109,7 @@ class TrainingPanel(QWidget):
         self.lambda_db = _float_spin(self._train_defaults.lambda_db, hi=10.0, decimals=4)
         self.lambda_geom = _float_spin(self._train_defaults.lambda_geom, hi=10.0, decimals=4)
         self.dataset_combo = QComboBox()
-        self.dataset_combo.addItems(["wikitext-103", "ptb"])
+        self.dataset_combo.addItems(["wikitext-103"])
 
         tl.addRow("learning_rate", self.lr)
         tl.addRow("weight_decay", self.weight_decay)
@@ -149,6 +149,13 @@ class TrainingPanel(QWidget):
         browse_btn.clicked.connect(self._browse_resume)
         resume_row.addWidget(browse_btn)
         layout.addLayout(resume_row)
+
+        remote_row = QHBoxLayout()
+        remote_row.addWidget(QLabel("Remote host:"))
+        self.remote_host = QLineEdit()
+        self.remote_host.setPlaceholderText("(local)")
+        remote_row.addWidget(self.remote_host)
+        layout.addLayout(remote_row)
 
         # -- Buttons -------------------------------------------------------
         btn_row = QHBoxLayout()
@@ -231,6 +238,7 @@ class TrainingPanel(QWidget):
             size_name = None
 
         run_label = self.run_name.text().strip() or model_config_slug(mc, size_name)
+        remote = self.remote_host.text().strip() or None
 
         args: list[str] = []
 
@@ -264,12 +272,26 @@ class TrainingPanel(QWidget):
             "--lambda-geom", str(self.lambda_geom.value()),
             "--dataset", self.dataset_combo.currentText(),
             "--seed", str(self.seed.value()),
-            "--checkpoint-dir", self.checkpoint_dir.text(),
-            "--run-name", run_label,
         ]
+
+        ckpt_dir = self.checkpoint_dir.text()
+        if remote:
+            # remote_train.py uses --checkpoint-dir for local rsync destination
+            # and --remote-checkpoint-dir for the path on the remote host
+            ckpt_path = f"{ckpt_dir}/{run_label}"
+            args += [
+                "--checkpoint-dir", ckpt_path,
+                "--remote-checkpoint-dir", f"checkpoints/{run_label}",
+                "--run-name", run_label,
+            ]
+        else:
+            args += [
+                "--checkpoint-dir", ckpt_dir,
+                "--run-name", run_label,
+            ]
 
         resume = self.resume_path.text().strip()
         if resume:
             args += ["--resume", resume]
 
-        self._pm.launch(args, run_label)
+        self._pm.launch(args, run_label, remote_host=remote)

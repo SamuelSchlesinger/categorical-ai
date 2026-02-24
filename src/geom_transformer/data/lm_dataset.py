@@ -1,6 +1,6 @@
 """Data pipeline for language modeling.
 
-Loads WikiText-103 or PTB via HuggingFace datasets, trains a SentencePiece
+Loads WikiText-103 via HuggingFace datasets, trains a SentencePiece
 BPE tokenizer on the training split, and produces sliding windows of
 (input, target) pairs for next-token prediction.
 
@@ -123,8 +123,6 @@ def load_lm_data(dataset_name="wikitext-103", max_vocab_size=10000, seq_len=128)
 
     if dataset_name == "wikitext-103":
         ds = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1")
-    elif dataset_name == "ptb":
-        ds = load_dataset("ptb-text-only/ptb_text_only", trust_remote_code=True)
     else:
         raise ValueError(f"Unknown dataset: {dataset_name}")
 

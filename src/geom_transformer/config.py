@@ -100,4 +100,4 @@ class TrainConfig:
     db_warmup_steps: int = 1000
 
     # Data
-    dataset: str = "wikitext-103"  # "wikitext-103" or "ptb"
+    dataset: str = "wikitext-103"  # "wikitext-103"

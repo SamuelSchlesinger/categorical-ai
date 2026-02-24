@@ -124,7 +124,7 @@ def load_lm_data(dataset_name="wikitext-103", max_vocab_size=10000, seq_len=128)
     if dataset_name == "wikitext-103":
         ds = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1")
     elif dataset_name == "ptb":
-        ds = load_dataset("ptb-text-only/ptb_text_only")
+        ds = load_dataset("ptb-text-only/ptb_text_only", trust_remote_code=True)
     else:
         raise ValueError(f"Unknown dataset: {dataset_name}")
 

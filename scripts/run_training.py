@@ -4,7 +4,7 @@ import argparse
 import os
 import sys
 
-from geom_transformer.config import ModelConfig, TrainConfig, SIZE_PRESETS, apply_size_preset
+from geom_transformer.config import ModelConfig, TrainConfig, SIZE_PRESETS, apply_size_preset, model_config_slug
 from geom_transformer.train import train
 
 
@@ -13,6 +13,7 @@ def main():
         description="Train a Geometric Transformer language model.",
         epilog="""\
 size presets (--size):
+  tiny    d=48,  2 heads, d_ff=192,  2 layers  (~350k params, fast iteration)
   small   d=96,  4 heads, d_ff=384,  4 layers  (~1.4M params, ~20 min/10k steps)
   medium  d=192, 8 heads, d_ff=768,  6 layers  (~5M params,   ~1 hr/10k steps)
   large   d=256, 8 heads, d_ff=1024, 8 layers  (~9M params,   ~3 hr/10k steps)
@@ -21,6 +22,9 @@ size presets (--size):
   Without --size, dimensions default to the "small" preset values.
 
 examples:
+  # Fast iteration: tiny model on PTB
+  %(prog)s --size tiny --dataset ptb --max-steps 500
+
   # Quick local test with the small (default) model
   %(prog)s --variant gt_full --max-steps 500 --live-plot
 
@@ -41,7 +45,7 @@ examples:
     size_group = parser.add_argument_group("model size preset")
     size_group.add_argument(
         "--size", type=str, default=None,
-        choices=["small", "medium", "large"],
+        choices=["tiny", "small", "medium", "large"],
         help="Named size preset. Sets d_model, n_heads, d_ff, n_layers, and "
              "transport_mlp_dim in one flag. Any explicit dimension flag "
              "overrides the corresponding preset value. "
@@ -124,6 +128,11 @@ examples:
         help="Directory to save checkpoints (params, optimizer state, "
              "config, tokenizer, training history). (default: checkpoints)")
     ckpt_group.add_argument(
+        "--run-name", type=str, default=None,
+        help="Override the auto-generated checkpoint subdirectory name. "
+             "By default a slug like 'medium-gt_full-a3f7c2' is derived "
+             "from the size preset and model config hash.")
+    ckpt_group.add_argument(
         "--resume", type=str, default=None, metavar="DIR",
         help="Path to a checkpoint directory to resume training from. "
              "Loads model weights, optimizer state, and step counter. "
@@ -169,6 +178,24 @@ examples:
     args.d_ff = _resolve(args.d_ff, "d_ff")
     args.n_layers = _resolve(args.n_layers, "n_layers")
 
+    # Build transport_mlp_dim from preset or fall back to d_model
+    transport_mlp_dim = preset.get("transport_mlp_dim", args.d_model)
+
+    model_config = ModelConfig(
+        variant=args.variant,
+        d_model=args.d_model,
+        n_heads=args.n_heads,
+        d_ff=args.d_ff,
+        n_layers=args.n_layers,
+        max_seq_len=args.max_seq_len,
+        vocab_size=args.vocab_size,
+        transport_mlp_dim=transport_mlp_dim,
+    )
+
+    # Compute checkpoint subdirectory from slug + config hash
+    run_dir = args.run_name or model_config_slug(model_config, args.size)
+    checkpoint_path = os.path.join(args.checkpoint_dir, run_dir)
+
     # --remote delegates to remote_train.py
     if args.remote:
         import subprocess
@@ -176,7 +203,8 @@ examples:
         remote_cmd = [
             sys.executable, os.path.join(scripts_dir, "remote_train.py"),
             args.remote,
-            "--checkpoint-dir", args.checkpoint_dir,
+            "--checkpoint-dir", checkpoint_path,
+            "--remote-checkpoint-dir", "checkpoints/" + run_dir,
         ]
         # Forward all training args (already resolved through preset)
         for flag, val in [
@@ -194,28 +222,13 @@ examples:
             ("--lambda-geom", str(args.lambda_geom)),
             ("--dataset", args.dataset),
             ("--seed", str(args.seed)),
+            ("--run-name", run_dir),
         ]:
             remote_cmd.extend([flag, val])
         if args.resume:
             remote_cmd.extend(["--resume", args.resume])
-        if args.checkpoint_dir != "checkpoints":
-            remote_cmd.extend(["--checkpoint-dir", args.checkpoint_dir])
 
         sys.exit(subprocess.call(remote_cmd))
-
-    # Build transport_mlp_dim from preset or fall back to d_model
-    transport_mlp_dim = preset.get("transport_mlp_dim", args.d_model)
-
-    model_config = ModelConfig(
-        variant=args.variant,
-        d_model=args.d_model,
-        n_heads=args.n_heads,
-        d_ff=args.d_ff,
-        n_layers=args.n_layers,
-        max_seq_len=args.max_seq_len,
-        vocab_size=args.vocab_size,
-        transport_mlp_dim=transport_mlp_dim,
-    )
 
     train_config = TrainConfig(
         learning_rate=args.lr,
@@ -228,12 +241,13 @@ examples:
     )
 
     out = sys.stderr if args.stream_metrics else sys.stdout
+    print(f"Checkpoint dir: {checkpoint_path}", file=out)
     print("Model config:", model_config, file=out)
     print("Train config:", train_config, file=out)
 
     train(
         model_config, train_config,
-        checkpoint_dir=args.checkpoint_dir,
+        checkpoint_dir=checkpoint_path,
         resume_from=args.resume,
         live_plot=args.live_plot,
         stream_metrics=args.stream_metrics,

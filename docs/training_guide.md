@@ -32,14 +32,24 @@ individual dimension flags:
 
 | Preset   | d_model | n_heads | d_ff | n_layers | Params (approx) | Train time (10k steps, 3080) |
 |----------|---------|---------|------|----------|-----------------|------------------------------|
+| `tiny`   | 48      | 2       | 192  | 2        | ~350k           | < 5 min                      |
 | `small`  | 96      | 4       | 384  | 4        | ~1.4M           | ~15-20 min                   |
 | `medium` | 192     | 8       | 768  | 6        | ~5M             | ~1-1.5 hr                    |
 | `large`  | 256     | 8       | 1024 | 8        | ~9M             | ~3-4 hr                      |
 
 Recommended `--max-steps` per size:
+- **tiny**: 500 (fast iteration, checking training dynamics)
 - **small**: 5000 (quick experiments, sanity checks)
 - **medium**: 10000 (default comparison experiments)
 - **large**: 20000 (best quality, longest wait)
+
+For the fastest possible iteration loop, combine `--size tiny` with
+`--dataset ptb` (Penn Treebank, ~1M tokens vs WikiText's ~100M):
+
+```bash
+# Under a minute on most GPUs
+.venv/bin/python scripts/run_training.py --size tiny --dataset ptb --max-steps 500
+```
 
 Example:
 

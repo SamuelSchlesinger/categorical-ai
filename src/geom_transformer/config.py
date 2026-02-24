@@ -1,6 +1,15 @@
-from dataclasses import dataclass, field
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field
 
 SIZE_PRESETS = {
+    "tiny": {
+        "d_model": 48,
+        "n_heads": 2,
+        "d_ff": 192,
+        "n_layers": 2,
+        "transport_mlp_dim": 48,
+    },
     "small": {
         "d_model": 96,
         "n_heads": 4,
@@ -55,6 +64,22 @@ class ModelConfig:
     # GT-MoE (Algorithm 10)
     n_experts: int = 4
     top_k_experts: int = 2
+
+
+def model_config_slug(config: ModelConfig, size_name: str | None = None) -> str:
+    """Return a slug like ``medium-gt_full-a3f7c2`` for checkpoint namespacing.
+
+    The 6-char hex hash covers every :class:`ModelConfig` field, so any
+    configuration change produces a distinct directory name.
+    """
+    config_json = json.dumps(asdict(config), sort_keys=True)
+    short_hash = hashlib.sha256(config_json.encode()).hexdigest()[:6]
+    parts = []
+    if size_name:
+        parts.append(size_name)
+    parts.append(config.variant)
+    parts.append(short_hash)
+    return "-".join(parts)
 
 
 @dataclass

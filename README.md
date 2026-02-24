@@ -150,6 +150,15 @@ checkpoint back when done. Ctrl-C saves gracefully.
 .venv/bin/python -m pytest tests/ -v
 ```
 
+## Further reading
+
+- **[Theory and intuition](docs/theory.md)**: Why commutativity matters,
+  the Cech obstruction analogy, and how simplicial category theory
+  motivates the Geometric Transformer's design.
+- **[Training guide](docs/training_guide.md)**: What to expect during
+  training, how to interpret the live dashboard, running comparison
+  experiments, and remote GPU training.
+
 ## Algorithms reference
 
 The implementation follows the algorithms from Lecture 7:

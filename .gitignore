@@ -1,0 +1,11 @@
+.venv/
+.data_cache/
+checkpoints/
+training_history.json
+__pycache__/
+*.egg-info/
+*.pyc
+.pytest_cache/
+.DS_Store
+book/
+lectures/

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geom-transformer"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "jax[cpu]",
+    "flax",
+    "optax",
+    "datasets",
+    "tqdm",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -11,8 +11,9 @@ not a ChatGPT.
 
 Key limitations to keep in mind:
 
-- **~2M parameters** (d=96, 4 layers) -- extremely small by modern
-  standards. GPT-2 Small was 117M.
+- **Small by modern standards** -- the default ("small") preset is ~1.4M
+  parameters. Even the "large" preset (~9M) is tiny compared to GPT-2
+  Small (117M). Use `--size medium` or `--size large` to scale up.
 - **SentencePiece BPE tokenization** -- subword tokenizer trained on the
   training data. Every string can be represented (no `<unk>` tokens).
   Default vocabulary size is 10k pieces.
@@ -23,6 +24,35 @@ The purpose of this codebase is not to produce a good text generator --
 it's to compare the training dynamics (loss curves, commutator energy)
 across the baseline vs GT variants, demonstrating the effect of
 geometric inductive biases from simplicial category theory.
+
+## Model sizes
+
+Use the `--size` flag to select a named preset instead of specifying
+individual dimension flags:
+
+| Preset   | d_model | n_heads | d_ff | n_layers | Params (approx) | Train time (10k steps, 3080) |
+|----------|---------|---------|------|----------|-----------------|------------------------------|
+| `small`  | 96      | 4       | 384  | 4        | ~1.4M           | ~15-20 min                   |
+| `medium` | 192     | 8       | 768  | 6        | ~5M             | ~1-1.5 hr                    |
+| `large`  | 256     | 8       | 1024 | 8        | ~9M             | ~3-4 hr                      |
+
+Recommended `--max-steps` per size:
+- **small**: 5000 (quick experiments, sanity checks)
+- **medium**: 10000 (default comparison experiments)
+- **large**: 20000 (best quality, longest wait)
+
+Example:
+
+```bash
+# Medium model -- good balance of quality and speed
+.venv/bin/python scripts/run_training.py --size medium --max-steps 10000
+
+# Large model with explicit override of one dimension
+.venv/bin/python scripts/run_training.py --size large --d-model 512
+```
+
+Explicit dimension flags (e.g. `--d-model 128`) always override the
+preset value, so you retain full control.
 
 ## Task loss vs total loss
 
@@ -135,20 +165,20 @@ experiment:
 # Train baseline (no geometric bias)
 .venv/bin/python scripts/run_training.py \
     --remote samuel@desktop \
-    --variant baseline --lambda-db 0 \
-    --max-steps 5000 --checkpoint-dir checkpoints/baseline
+    --variant baseline --size medium --lambda-db 0 \
+    --max-steps 10000 --checkpoint-dir checkpoints/baseline
 
 # Train GT-Full with Diagrammatic Backpropagation
 .venv/bin/python scripts/run_training.py \
     --remote samuel@desktop \
-    --variant gt_full --lambda-db 0.1 \
-    --max-steps 5000 --checkpoint-dir checkpoints/gt_full
+    --variant gt_full --size medium --lambda-db 0.1 \
+    --max-steps 10000 --checkpoint-dir checkpoints/gt_full
 
 # Train GT-Lite (lighter geometric bias)
 .venv/bin/python scripts/run_training.py \
     --remote samuel@desktop \
-    --variant gt_lite --lambda-db 0.1 \
-    --max-steps 5000 --checkpoint-dir checkpoints/gt_lite
+    --variant gt_lite --size medium --lambda-db 0.1 \
+    --max-steps 10000 --checkpoint-dir checkpoints/gt_lite
 ```
 
 Then compare the `training_history.json` files from each checkpoint

@@ -4,51 +4,170 @@ import argparse
 import os
 import sys
 
-from geom_transformer.config import ModelConfig, TrainConfig
+from geom_transformer.config import ModelConfig, TrainConfig, SIZE_PRESETS, apply_size_preset
 from geom_transformer.train import train
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train Geometric Transformer LM")
+    parser = argparse.ArgumentParser(
+        description="Train a Geometric Transformer language model.",
+        epilog="""\
+size presets (--size):
+  small   d=96,  4 heads, d_ff=384,  4 layers  (~1.4M params, ~20 min/10k steps)
+  medium  d=192, 8 heads, d_ff=768,  6 layers  (~5M params,   ~1 hr/10k steps)
+  large   d=256, 8 heads, d_ff=1024, 8 layers  (~9M params,   ~3 hr/10k steps)
 
-    # Model args
-    parser.add_argument("--variant", type=str, default="baseline",
-                        choices=["baseline", "gt_lite", "gt_full", "gt_moe"])
-    parser.add_argument("--d-model", type=int, default=96)
-    parser.add_argument("--n-heads", type=int, default=4)
-    parser.add_argument("--d-ff", type=int, default=384)
-    parser.add_argument("--n-layers", type=int, default=4)
-    parser.add_argument("--max-seq-len", type=int, default=128)
-    parser.add_argument("--vocab-size", type=int, default=10000)
+  Explicit dimension flags (--d-model, etc.) override the preset.
+  Without --size, dimensions default to the "small" preset values.
 
-    # Training args
-    parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--max-steps", type=int, default=5000)
-    parser.add_argument("--lambda-db", type=float, default=0.1)
-    parser.add_argument("--lambda-geom", type=float, default=0.05)
-    parser.add_argument("--dataset", type=str, default="wikitext-103",
-                        choices=["wikitext-103", "ptb"])
-    parser.add_argument("--seed", type=int, default=42)
+examples:
+  # Quick local test with the small (default) model
+  %(prog)s --variant gt_full --max-steps 500 --live-plot
 
-    # Checkpoint / resume
-    parser.add_argument("--checkpoint-dir", type=str, default="checkpoints",
-                        help="Directory to save checkpoints")
-    parser.add_argument("--resume", type=str, default=None,
-                        help="Path to checkpoint directory to resume from")
+  # Medium model on a remote GPU, comparing GT-Full vs baseline
+  %(prog)s --remote user@gpu --size medium --variant gt_full  --lambda-db 0.1 --max-steps 10000
+  %(prog)s --remote user@gpu --size medium --variant baseline --lambda-db 0   --max-steps 10000
 
-    # Visualization
-    parser.add_argument("--live-plot", action="store_true",
-                        help="Show live matplotlib training dashboard")
+  # Large model with a custom learning rate
+  %(prog)s --remote user@gpu --size large --lr 1e-4 --max-steps 20000
 
-    # Remote / streaming
-    parser.add_argument("--stream-metrics", action="store_true",
-                        help="Emit JSON lines to stdout (for remote mode)")
-    parser.add_argument("--remote", type=str, default=None, metavar="HOST",
-                        help="Run training on a remote host via SSH "
-                             "(e.g. samuel@desktop)")
+  # Resume a previous run for more steps
+  %(prog)s --resume checkpoints --max-steps 20000
+""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+    # -- Size preset --------------------------------------------------------
+    size_group = parser.add_argument_group("model size preset")
+    size_group.add_argument(
+        "--size", type=str, default=None,
+        choices=["small", "medium", "large"],
+        help="Named size preset. Sets d_model, n_heads, d_ff, n_layers, and "
+             "transport_mlp_dim in one flag. Any explicit dimension flag "
+             "overrides the corresponding preset value. "
+             "Without --size the 'small' dimensions are used.")
+
+    # -- Model architecture -------------------------------------------------
+    model_group = parser.add_argument_group("model architecture")
+    model_group.add_argument(
+        "--variant", type=str, default="baseline",
+        choices=["baseline", "gt_lite", "gt_full", "gt_moe"],
+        help="Transformer variant. 'baseline' is a standard Transformer. "
+             "'gt_lite' adds Conv1d geometric smoothing (Alg 9). "
+             "'gt_full' adds learned geometric transport (Alg 8). "
+             "'gt_moe' uses mixture-of-experts geometric routing (Alg 10). "
+             "(default: baseline)")
+    model_group.add_argument(
+        "--d-model", type=int, default=None,
+        help="Hidden dimension of the model. Must be divisible by n_heads. "
+             "(default: from --size preset, or 96)")
+    model_group.add_argument(
+        "--n-heads", type=int, default=None,
+        help="Number of attention heads. d_model must be divisible by this. "
+             "(default: from --size preset, or 4)")
+    model_group.add_argument(
+        "--d-ff", type=int, default=None,
+        help="Inner dimension of the feed-forward layers. "
+             "Typically 4x d_model. "
+             "(default: from --size preset, or 384)")
+    model_group.add_argument(
+        "--n-layers", type=int, default=None,
+        help="Number of Transformer blocks. "
+             "(default: from --size preset, or 4)")
+    model_group.add_argument(
+        "--max-seq-len", type=int, default=128,
+        help="Maximum sequence length in tokens. Longer sequences use more "
+             "memory but capture more context. (default: 128)")
+    model_group.add_argument(
+        "--vocab-size", type=int, default=10000,
+        help="SentencePiece BPE vocabulary size. The tokenizer is trained "
+             "on the fly; changing this retriggers data processing. "
+             "(default: 10000)")
+
+    # -- Training hyperparameters -------------------------------------------
+    train_group = parser.add_argument_group("training hyperparameters")
+    train_group.add_argument(
+        "--lr", type=float, default=3e-4,
+        help="Peak learning rate (AdamW). Warmup ramps linearly from 0 "
+             "over the first 500 steps. (default: 3e-4)")
+    train_group.add_argument(
+        "--batch-size", type=int, default=32,
+        help="Training batch size. Reduce if you hit OOM. (default: 32)")
+    train_group.add_argument(
+        "--max-steps", type=int, default=5000,
+        help="Total training steps. Recommended: 5000 (small), "
+             "10000 (medium), 20000 (large). (default: 5000)")
+    train_group.add_argument(
+        "--lambda-db", type=float, default=0.1,
+        help="Weight of the Diagrammatic Backpropagation (commutator energy) "
+             "penalty. Set to 0 to disable the geometric loss entirely -- "
+             "useful as a baseline control. (default: 0.1)")
+    train_group.add_argument(
+        "--lambda-geom", type=float, default=0.05,
+        help="Weight of the auxiliary geometric regularisation term. "
+             "(default: 0.05)")
+    train_group.add_argument(
+        "--dataset", type=str, default="wikitext-103",
+        choices=["wikitext-103", "ptb"],
+        help="Training corpus. 'wikitext-103' (~100M tokens of Wikipedia) "
+             "is recommended. 'ptb' (Penn Treebank, ~1M tokens) is smaller "
+             "and trains faster but produces weaker models. "
+             "(default: wikitext-103)")
+    train_group.add_argument(
+        "--seed", type=int, default=42,
+        help="Random seed for reproducibility. (default: 42)")
+
+    # -- Checkpointing & resuming -------------------------------------------
+    ckpt_group = parser.add_argument_group("checkpointing")
+    ckpt_group.add_argument(
+        "--checkpoint-dir", type=str, default="checkpoints",
+        help="Directory to save checkpoints (params, optimizer state, "
+             "config, tokenizer, training history). (default: checkpoints)")
+    ckpt_group.add_argument(
+        "--resume", type=str, default=None, metavar="DIR",
+        help="Path to a checkpoint directory to resume training from. "
+             "Loads model weights, optimizer state, and step counter. "
+             "Combine with --max-steps to extend training.")
+
+    # -- Visualization ------------------------------------------------------
+    viz_group = parser.add_argument_group("visualization")
+    viz_group.add_argument(
+        "--live-plot", action="store_true",
+        help="Show a live matplotlib dashboard with training loss, "
+             "validation perplexity, and commutator energy curves. "
+             "Requires a display (not available over bare SSH).")
+
+    # -- Remote training ----------------------------------------------------
+    remote_group = parser.add_argument_group("remote training")
+    remote_group.add_argument(
+        "--stream-metrics", action="store_true",
+        help="Emit training metrics as JSON lines to stdout. Used "
+             "internally by --remote; rarely needed directly.")
+    remote_group.add_argument(
+        "--remote", type=str, default=None, metavar="HOST",
+        help="Run training on a remote GPU host via SSH (e.g. "
+             "user@hostname). Syncs source via rsync, runs training with "
+             "--stream-metrics, streams the live dashboard locally, and "
+             "pulls checkpoints back when done. The remote host needs "
+             "Python 3.12+, CUDA drivers, and jax[cuda12].")
 
     args = parser.parse_args()
+
+    # Resolve size preset: start from preset defaults, then layer on
+    # explicit CLI flags (which are None when not provided).
+    small = SIZE_PRESETS["small"]
+    preset = apply_size_preset(args.size) if args.size else {}
+
+    def _resolve(flag_val, preset_key):
+        """Return explicit flag > preset > small-preset default."""
+        if flag_val is not None:
+            return flag_val
+        return preset.get(preset_key, small[preset_key])
+
+    args.d_model = _resolve(args.d_model, "d_model")
+    args.n_heads = _resolve(args.n_heads, "n_heads")
+    args.d_ff = _resolve(args.d_ff, "d_ff")
+    args.n_layers = _resolve(args.n_layers, "n_layers")
 
     # --remote delegates to remote_train.py
     if args.remote:
@@ -59,7 +178,7 @@ def main():
             args.remote,
             "--checkpoint-dir", args.checkpoint_dir,
         ]
-        # Forward all training args
+        # Forward all training args (already resolved through preset)
         for flag, val in [
             ("--variant", args.variant),
             ("--d-model", str(args.d_model)),
@@ -84,6 +203,9 @@ def main():
 
         sys.exit(subprocess.call(remote_cmd))
 
+    # Build transport_mlp_dim from preset or fall back to d_model
+    transport_mlp_dim = preset.get("transport_mlp_dim", args.d_model)
+
     model_config = ModelConfig(
         variant=args.variant,
         d_model=args.d_model,
@@ -92,6 +214,7 @@ def main():
         n_layers=args.n_layers,
         max_seq_len=args.max_seq_len,
         vocab_size=args.vocab_size,
+        transport_mlp_dim=transport_mlp_dim,
     )
 
     train_config = TrainConfig(

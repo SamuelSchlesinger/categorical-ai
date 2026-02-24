@@ -1,9 +1,10 @@
 """GT-Full: geometric transport via message passing (Algorithm 8).
 
-K rounds of message passing over a positional adjacency graph.
-Edges connect each position i to its neighbors i-1 and i+1.
-Messages are computed by an MLP, aggregated by scatter-add,
-and node states are updated by a GRU cell + LayerNorm.
+K rounds of message passing over a causal positional adjacency graph.
+Edges connect each position i only to its predecessor i-1 (never to
+future positions), preserving the autoregressive property.  Messages
+are computed by an MLP, aggregated by scatter-add, and node states
+are updated by a GRU cell + LayerNorm.
 """
 
 import jax
@@ -19,11 +20,10 @@ class GeometricTransport(nn.Module):
     def __call__(self, z):
         B, L, D = z.shape
 
-        # Build positional adjacency: edges (i, i+1) and (i+1, i)
-        fwd_src = jnp.arange(L - 1)
-        fwd_dst = jnp.arange(1, L)
-        src = jnp.concatenate([fwd_src, fwd_dst])  # (2*(L-1),)
-        dst = jnp.concatenate([fwd_dst, fwd_src])  # (2*(L-1),)
+        # Causal adjacency: position i receives a message from i-1 only.
+        # src[e] -> dst[e] means "src sends to dst".
+        src = jnp.arange(L - 1)      # [0, 1, ..., L-2]
+        dst = jnp.arange(1, L)       # [1, 2, ..., L-1]
 
         h = z  # (B, L, D)
 

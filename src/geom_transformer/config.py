@@ -1,5 +1,37 @@
 from dataclasses import dataclass, field
 
+SIZE_PRESETS = {
+    "small": {
+        "d_model": 96,
+        "n_heads": 4,
+        "d_ff": 384,
+        "n_layers": 4,
+        "transport_mlp_dim": 96,
+    },
+    "medium": {
+        "d_model": 192,
+        "n_heads": 8,
+        "d_ff": 768,
+        "n_layers": 6,
+        "transport_mlp_dim": 192,
+    },
+    "large": {
+        "d_model": 256,
+        "n_heads": 8,
+        "d_ff": 1024,
+        "n_layers": 8,
+        "transport_mlp_dim": 256,
+    },
+}
+
+
+def apply_size_preset(name: str) -> dict:
+    """Return the dimension overrides for a named size preset.
+
+    Raises KeyError if *name* is not a recognised preset.
+    """
+    return dict(SIZE_PRESETS[name])
+
 
 @dataclass
 class ModelConfig:

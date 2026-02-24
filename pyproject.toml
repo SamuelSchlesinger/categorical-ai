@@ -11,6 +11,7 @@ dependencies = [
     "flax",
     "optax",
     "datasets",
+    "sentencepiece",
     "tqdm",
     "matplotlib",
 ]

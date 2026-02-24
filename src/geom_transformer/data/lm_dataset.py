@@ -1,51 +1,68 @@
 """Data pipeline for language modeling.
 
-Loads WikiText-103 or PTB via HuggingFace datasets, builds a word-level
-vocabulary from the training split, and produces sliding windows of
+Loads WikiText-103 or PTB via HuggingFace datasets, trains a SentencePiece
+BPE tokenizer on the training split, and produces sliding windows of
 (input, target) pairs for next-token prediction.
 
 Processed data is cached to .data_cache/ so subsequent runs skip
 downloading, tokenizing, and windowing.
 """
 
-import collections
-import json
 import os
+import shutil
 import sys
+import tempfile
 
 import jax.numpy as jnp
 import numpy as np
+import sentencepiece as spm
 
-
-# Special tokens
-PAD_TOKEN = "<pad>"
-UNK_TOKEN = "<unk>"
-SPECIAL_TOKENS = [PAD_TOKEN, UNK_TOKEN]
 
 CACHE_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", ".data_cache")
 
 
-def _cache_path(dataset_name, max_vocab_size, seq_len):
+def _cache_path(dataset_name, vocab_size, seq_len):
     """Return the cache directory for a given configuration."""
-    key = f"{dataset_name}_v{max_vocab_size}_s{seq_len}"
+    key = f"{dataset_name}_sp_v{vocab_size}_s{seq_len}"
     return os.path.join(os.path.abspath(CACHE_DIR), key)
 
 
-def build_vocab(texts, max_vocab_size=10000):
-    counter = collections.Counter()
-    for text in texts:
-        tokens = text.strip().split()
-        counter.update(tokens)
+def train_sentencepiece(texts, vocab_size, model_path):
+    """Train a SentencePiece BPE model on the given texts.
 
-    most_common = counter.most_common(max_vocab_size - len(SPECIAL_TOKENS))
-    idx2word = list(SPECIAL_TOKENS) + [w for w, _ in most_common]
-    word2idx = {w: i for i, w in enumerate(idx2word)}
-    return word2idx, idx2word
+    Args:
+        texts: Iterable of training strings.
+        vocab_size: Target vocabulary size.
+        model_path: Path prefix for the output model (without extension).
 
+    Returns:
+        A loaded SentencePieceProcessor.
+    """
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
+        for text in texts:
+            line = text.strip()
+            if line:
+                f.write(line + "\n")
+        tmp_path = f.name
 
-def tokenize(text, word2idx):
-    unk_id = word2idx[UNK_TOKEN]
-    return [word2idx.get(w, unk_id) for w in text.strip().split()]
+    try:
+        spm.SentencePieceTrainer.train(
+            input=tmp_path,
+            model_prefix=model_path,
+            vocab_size=vocab_size,
+            model_type="bpe",
+            pad_id=0,
+            pad_piece="<pad>",
+            unk_id=1,
+            bos_id=-1,
+            eos_id=-1,
+        )
+    finally:
+        os.unlink(tmp_path)
+
+    sp = spm.SentencePieceProcessor()
+    sp.load(model_path + ".model")
+    return sp
 
 
 def make_windows(token_ids, seq_len):
@@ -60,15 +77,16 @@ def make_windows(token_ids, seq_len):
     return np.array(inputs, dtype=np.int32), np.array(targets, dtype=np.int32)
 
 
-def _save_cache(cache_dir, train_inputs, train_targets, val_inputs, val_targets,
-                word2idx, idx2word):
+def _save_cache(cache_dir, train_inputs, train_targets, val_inputs, val_targets, sp):
     os.makedirs(cache_dir, exist_ok=True)
     np.save(os.path.join(cache_dir, "train_inputs.npy"), train_inputs)
     np.save(os.path.join(cache_dir, "train_targets.npy"), train_targets)
     np.save(os.path.join(cache_dir, "val_inputs.npy"), val_inputs)
     np.save(os.path.join(cache_dir, "val_targets.npy"), val_targets)
-    with open(os.path.join(cache_dir, "vocab.json"), "w") as f:
-        json.dump({"word2idx": word2idx, "idx2word": idx2word}, f)
+    # Save the SP model binary
+    model_path = os.path.join(cache_dir, "tokenizer.model")
+    with open(model_path, "wb") as f:
+        f.write(sp.serialized_model_proto())
 
 
 def _load_cache(cache_dir):
@@ -76,21 +94,25 @@ def _load_cache(cache_dir):
     train_targets = np.load(os.path.join(cache_dir, "train_targets.npy"))
     val_inputs = np.load(os.path.join(cache_dir, "val_inputs.npy"))
     val_targets = np.load(os.path.join(cache_dir, "val_targets.npy"))
-    with open(os.path.join(cache_dir, "vocab.json")) as f:
-        vocab = json.load(f)
-    return (train_inputs, train_targets, val_inputs, val_targets,
-            vocab["word2idx"], vocab["idx2word"])
+    sp = spm.SentencePieceProcessor()
+    sp.load(os.path.join(cache_dir, "tokenizer.model"))
+    return train_inputs, train_targets, val_inputs, val_targets, sp
 
 
 def load_lm_data(dataset_name="wikitext-103", max_vocab_size=10000, seq_len=128):
     """Load and prepare language modeling data, with on-disk caching.
 
-    On first run: downloads, tokenizes, windows, and saves to .data_cache/.
+    On first run: downloads, trains SentencePiece, tokenizes, windows, and
+    saves to .data_cache/.
     On subsequent runs: loads directly from cache (~instant).
+
+    Returns:
+        (train_inputs, train_targets, val_inputs, val_targets, sp)
+        where sp is a SentencePieceProcessor.
     """
     cache_dir = _cache_path(dataset_name, max_vocab_size, seq_len)
 
-    if os.path.isdir(cache_dir) and os.path.exists(os.path.join(cache_dir, "vocab.json")):
+    if os.path.isdir(cache_dir) and os.path.exists(os.path.join(cache_dir, "tokenizer.model")):
         print(f"  Loading cached data from {cache_dir}", file=sys.stderr)
         return _load_cache(cache_dir)
 
@@ -107,25 +129,39 @@ def load_lm_data(dataset_name="wikitext-103", max_vocab_size=10000, seq_len=128)
         raise ValueError(f"Unknown dataset: {dataset_name}")
 
     train_texts = [row["text"] for row in ds["train"] if row["text"].strip()]
-    word2idx, idx2word = build_vocab(train_texts, max_vocab_size)
 
+    # Train SentencePiece on training data
+    print(f"  Training SentencePiece BPE (vocab_size={max_vocab_size})...",
+          file=sys.stderr)
+    os.makedirs(cache_dir, exist_ok=True)
+    sp_prefix = os.path.join(cache_dir, "sp_train")
+    sp = train_sentencepiece(train_texts, max_vocab_size, sp_prefix)
+    # Clean up the temporary .vocab file from training
+    sp_vocab_path = sp_prefix + ".vocab"
+    if os.path.exists(sp_vocab_path):
+        os.unlink(sp_vocab_path)
+
+    # Encode training data
     train_ids = []
     for text in train_texts:
-        train_ids.extend(tokenize(text, word2idx))
+        train_ids.extend(sp.encode(text.strip()))
 
     val_texts = [row["text"] for row in ds["validation"] if row["text"].strip()]
     val_ids = []
     for text in val_texts:
-        val_ids.extend(tokenize(text, word2idx))
+        val_ids.extend(sp.encode(text.strip()))
 
     train_inputs, train_targets = make_windows(train_ids, seq_len)
     val_inputs, val_targets = make_windows(val_ids, seq_len)
 
-    _save_cache(cache_dir, train_inputs, train_targets, val_inputs, val_targets,
-                word2idx, idx2word)
+    _save_cache(cache_dir, train_inputs, train_targets, val_inputs, val_targets, sp)
+    # Clean up the temporary sp_train.model (we saved tokenizer.model in cache)
+    sp_model_path = sp_prefix + ".model"
+    if os.path.exists(sp_model_path):
+        os.unlink(sp_model_path)
     print(f"  Cached to {cache_dir}", file=sys.stderr)
 
-    return train_inputs, train_targets, val_inputs, val_targets, word2idx, idx2word
+    return train_inputs, train_targets, val_inputs, val_targets, sp
 
 
 def batch_iterator(inputs, targets, batch_size, rng=None):

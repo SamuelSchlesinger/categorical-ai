@@ -13,9 +13,9 @@ Key limitations to keep in mind:
 
 - **~2M parameters** (d=96, 4 layers) -- extremely small by modern
   standards. GPT-2 Small was 117M.
-- **Word-level tokenization** -- splits on whitespace, so punctuation
-  attached to words (e.g. "there?") becomes a separate vocabulary entry.
-  Any word not in the 10k vocabulary becomes `<unk>`.
+- **SentencePiece BPE tokenization** -- subword tokenizer trained on the
+  training data. Every string can be represented (no `<unk>` tokens).
+  Default vocabulary size is 10k pieces.
 - **Trained on Wikipedia** -- it produces Wikipedia-style text
   continuations, not conversational responses.
 
@@ -115,15 +115,16 @@ After training (or after Ctrl-C saves a checkpoint):
 
 Tips for better results:
 
-- **Use Wikipedia-style prompts without punctuation**: The training data
-  is Wikipedia text with whitespace tokenization, so prompts like
-  "The city of London" work better than "What is London?".
+- **Use Wikipedia-style prompts**: The training data is Wikipedia text,
+  so prompts like "The city of London" work better than "What is London?".
+  The SentencePiece tokenizer can handle any input, but Wikipedia-style
+  phrasing matches what the model was trained on.
 - **Train longer**: At least 1000-2000 steps before the model produces
-  recognizable English. At <200 steps, expect mostly `<unk>` tokens.
+  recognizable English.
 - **Lower temperature**: `:temp 0.5` produces more conservative
   (and more coherent) output.
 - **Restrict vocabulary**: `:topk 20` limits sampling to the 20 most
-  likely words, reducing nonsense.
+  likely subword pieces, reducing nonsense.
 
 ## Running comparison experiments
 
@@ -185,7 +186,7 @@ Every checkpoint directory contains:
 |---|---|
 | `params.msgpack` | All model weights (Flax-serialized) |
 | `config.json` | ModelConfig (variant, dimensions, etc.) |
-| `vocab.json` | word2idx + idx2word vocabulary mappings |
+| `tokenizer.model` | SentencePiece BPE model binary |
 | `opt_state.msgpack` | Optimizer state (for resuming training) |
 | `train_state.json` | Step counter + full training metric history |
 

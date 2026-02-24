@@ -149,7 +149,7 @@ def train(model_config: ModelConfig, train_config: TrainConfig,
         stream_metrics: If True, emit JSON lines to stdout (for remote mode).
 
     Returns:
-        params, history, model_config, word2idx, idx2word
+        params, history, model_config, sp
     """
     def _log(msg):
         """Print to stderr in stream mode, stdout otherwise."""
@@ -166,7 +166,7 @@ def train(model_config: ModelConfig, train_config: TrainConfig,
 
     # Load data
     _log(f"Loading {train_config.dataset}...")
-    train_inputs, train_targets, val_inputs, val_targets, word2idx, idx2word = (
+    train_inputs, train_targets, val_inputs, val_targets, sp = (
         load_lm_data(
             dataset_name=train_config.dataset,
             max_vocab_size=model_config.vocab_size,
@@ -174,10 +174,10 @@ def train(model_config: ModelConfig, train_config: TrainConfig,
         )
     )
     _log(f"Train: {len(train_inputs)} sequences, Val: {len(val_inputs)} sequences")
-    _log(f"Vocab size: {len(word2idx)}")
+    _log(f"Vocab size: {sp.get_piece_size()}")
 
     model_config = ModelConfig(
-        **{**model_config.__dict__, "vocab_size": len(word2idx)}
+        **{**model_config.__dict__, "vocab_size": sp.get_piece_size()}
     )
 
     optimizer = create_optimizer(train_config)
@@ -185,7 +185,7 @@ def train(model_config: ModelConfig, train_config: TrainConfig,
     # Initialize or resume
     if resume_from is not None:
         _log(f"Resuming from {resume_from}...")
-        (model, params, model_config, word2idx, idx2word,
+        (model, params, model_config, sp,
          opt_state, start_step, history) = load_checkpoint(
             resume_from, load_opt_state=True, optimizer=optimizer,
         )
@@ -310,7 +310,7 @@ def train(model_config: ModelConfig, train_config: TrainConfig,
         # Always save checkpoint at the end
         _log(f"\nSaving checkpoint to {checkpoint_dir}/ (step {step})...")
         save_checkpoint(
-            checkpoint_dir, params, model_config, word2idx, idx2word,
+            checkpoint_dir, params, model_config, sp,
             opt_state=opt_state, step=step, history=history,
         )
         _log("Checkpoint saved.")
@@ -327,4 +327,4 @@ def train(model_config: ModelConfig, train_config: TrainConfig,
         )
         _log(f"\n[Final] val_ppl={val_ppl:.2f}, val_commutator={val_comm:.6f}")
 
-    return params, history, model_config, word2idx, idx2word
+    return params, history, model_config, sp

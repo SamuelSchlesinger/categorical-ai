@@ -87,6 +87,32 @@ examples:
         help="SentencePiece BPE vocabulary size. The tokenizer is trained "
              "on the fly; changing this retriggers data processing. "
              "(default: 10000)")
+    model_group.add_argument(
+        "--dropout-rate", type=float, default=0.1,
+        help="Dropout rate applied during training. (default: 0.1)")
+
+    # -- Variant-specific architecture --------------------------------------
+    variant_group = parser.add_argument_group("variant-specific architecture")
+    variant_group.add_argument(
+        "--conv-alpha", type=float, default=0.2,
+        help="GT-Lite: Conv1d smoothing alpha (Alg 9). (default: 0.2)")
+    variant_group.add_argument(
+        "--kernel-size", type=int, default=3,
+        help="GT-Lite: Conv1d kernel size. (default: 3)")
+    variant_group.add_argument(
+        "--transport-rounds", type=int, default=2,
+        help="GT-Full/MoE: number of geometric transport rounds (Alg 8). "
+             "(default: 2)")
+    variant_group.add_argument(
+        "--transport-mlp-dim", type=int, default=None,
+        help="GT-Full/MoE: transport MLP hidden dimension. "
+             "(default: from --size preset, or d_model)")
+    variant_group.add_argument(
+        "--n-experts", type=int, default=4,
+        help="GT-MoE: number of experts (Alg 10). (default: 4)")
+    variant_group.add_argument(
+        "--top-k-experts", type=int, default=2,
+        help="GT-MoE: top-k experts per token. (default: 2)")
 
     # -- Training hyperparameters -------------------------------------------
     train_group = parser.add_argument_group("training hyperparameters")
@@ -117,6 +143,21 @@ examples:
              "is recommended. 'ptb' (Penn Treebank, ~1M tokens) is smaller "
              "and trains faster but produces weaker models. "
              "(default: wikitext-103)")
+    train_group.add_argument(
+        "--weight-decay", type=float, default=0.01,
+        help="AdamW weight decay coefficient. (default: 0.01)")
+    train_group.add_argument(
+        "--max-grad-norm", type=float, default=1.0,
+        help="Maximum gradient norm for clipping. (default: 1.0)")
+    train_group.add_argument(
+        "--warmup-steps", type=int, default=500,
+        help="Number of linear warmup steps. (default: 500)")
+    train_group.add_argument(
+        "--eval-every", type=int, default=250,
+        help="Run validation every N steps. (default: 250)")
+    train_group.add_argument(
+        "--log-every", type=int, default=50,
+        help="Log training metrics every N steps. (default: 50)")
     train_group.add_argument(
         "--seed", type=int, default=42,
         help="Random seed for reproducibility. (default: 42)")
@@ -179,7 +220,10 @@ examples:
     args.n_layers = _resolve(args.n_layers, "n_layers")
 
     # Build transport_mlp_dim from preset or fall back to d_model
-    transport_mlp_dim = preset.get("transport_mlp_dim", args.d_model)
+    if args.transport_mlp_dim is not None:
+        transport_mlp_dim = args.transport_mlp_dim
+    else:
+        transport_mlp_dim = preset.get("transport_mlp_dim", args.d_model)
 
     model_config = ModelConfig(
         variant=args.variant,
@@ -189,7 +233,13 @@ examples:
         n_layers=args.n_layers,
         max_seq_len=args.max_seq_len,
         vocab_size=args.vocab_size,
+        dropout_rate=args.dropout_rate,
+        conv_alpha=args.conv_alpha,
+        kernel_size=args.kernel_size,
+        transport_rounds=args.transport_rounds,
         transport_mlp_dim=transport_mlp_dim,
+        n_experts=args.n_experts,
+        top_k_experts=args.top_k_experts,
     )
 
     # Compute checkpoint subdirectory from slug + config hash
@@ -215,9 +265,21 @@ examples:
             ("--n-layers", str(args.n_layers)),
             ("--max-seq-len", str(args.max_seq_len)),
             ("--vocab-size", str(args.vocab_size)),
+            ("--dropout-rate", str(args.dropout_rate)),
+            ("--conv-alpha", str(args.conv_alpha)),
+            ("--kernel-size", str(args.kernel_size)),
+            ("--transport-rounds", str(args.transport_rounds)),
+            ("--transport-mlp-dim", str(transport_mlp_dim)),
+            ("--n-experts", str(args.n_experts)),
+            ("--top-k-experts", str(args.top_k_experts)),
             ("--lr", str(args.lr)),
+            ("--weight-decay", str(args.weight_decay)),
+            ("--max-grad-norm", str(args.max_grad_norm)),
             ("--batch-size", str(args.batch_size)),
             ("--max-steps", str(args.max_steps)),
+            ("--warmup-steps", str(args.warmup_steps)),
+            ("--eval-every", str(args.eval_every)),
+            ("--log-every", str(args.log_every)),
             ("--lambda-db", str(args.lambda_db)),
             ("--lambda-geom", str(args.lambda_geom)),
             ("--dataset", args.dataset),
@@ -232,8 +294,13 @@ examples:
 
     train_config = TrainConfig(
         learning_rate=args.lr,
+        weight_decay=args.weight_decay,
+        max_grad_norm=args.max_grad_norm,
         batch_size=args.batch_size,
         max_steps=args.max_steps,
+        warmup_steps=args.warmup_steps,
+        eval_every=args.eval_every,
+        log_every=args.log_every,
         lambda_db=args.lambda_db,
         lambda_geom=args.lambda_geom,
         dataset=args.dataset,

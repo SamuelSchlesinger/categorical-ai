@@ -17,5 +17,16 @@ training_history.json
 book/
 lectures/
 
+# Editor artifacts
+*.swp
+*.swo
+*~
+
+# Secrets / credentials
+.env
+.env.*
+*.pem
+*.key
+
 # OS
 .DS_Store
